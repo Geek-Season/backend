@@ -1,7 +1,7 @@
 """Пробный экзамен.
 
 Сессия — одно прохождение пробника учеником. Вариант собирается при старте:
-по одной случайной задаче на каждый номер ЕГЭ, где есть задачи. Каждая позиция
+по одной задаче на каждый номер ЕГЭ, где есть задачи. Каждая позиция
 варианта — строка exam_answers; в ней же хранится ответ ученика.
 
     users 1 ──── * exam_sessions 1 ──── * exam_answers * ──── 1 tasks
@@ -24,6 +24,7 @@ class ExamSession(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
 
+    variant_title: Mapped[str | None] = mapped_column(String(100))
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     # Сервер — единственный источник времени: браузер только показывает отсчёт.
     deadline_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

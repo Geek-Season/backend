@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session, object_session, selectinload
 from app.core import events
 from app.core.config import settings
 from app.modules.auth.models import User
+from app.modules.exam.variants import catalog
 from app.modules.exam.models import ExamAnswer, ExamSession
 from app.modules.exam.scale import FULL_PRIMARY_MAX, MIN_PASSING, MIN_UNIVERSITY, to_test_score
 from app.modules.progress import service as progress
@@ -35,6 +36,10 @@ from app.modules.tasks.answers import MAX_ANSWER_LENGTH, answers_match
 from app.modules.tasks.models import ExamNumber, Task, TaskPart
 
 TWO_POINT_NUMBERS = {"26", "27"}
+
+
+class VariantUnavailable(Exception):
+    """Источник не содержит полного набора заданий."""
 
 
 class NoTasks(Exception):
@@ -104,7 +109,7 @@ def get_active(db: Session, r: Redis, user_id: int) -> ExamSession | None:
     return session
 
 
-def start(db: Session, r: Redis, user_id: int) -> tuple[ExamSession, bool]:
+def start(db: Session, r: Redis, user_id: int, variant: str | None = None) -> tuple[ExamSession, bool]:
     """Начать пробник. Возвращает (сессия, создана_ли_новая)."""
     active = get_active(db, r, user_id)
     if active is not None:
@@ -114,7 +119,10 @@ def start(db: Session, r: Redis, user_id: int) -> tuple[ExamSession, bool]:
     if not r.set(lock, 1, nx=True, ex=10):
         raise AlreadyStarting
     try:
-        # По одной случайной задаче на каждый номер (номера — по порядку).
+        ids = catalog(db).get(variant) if variant is not None else None
+        if variant is not None and not ids:
+            raise VariantUnavailable
+        # Для готового варианта выбор ограничен одной задачей на каждый номер.
         numbered = (
             select(
                 Task.id,
@@ -126,7 +134,8 @@ def start(db: Session, r: Redis, user_id: int) -> tuple[ExamSession, bool]:
                 .label("rn"),
             )
             .join(ExamNumber, ExamNumber.id == Task.exam_number_id)
-            .where(Task.is_archived.is_(False), ExamNumber.is_active.is_(True))
+            .where(Task.is_archived.is_(False), ExamNumber.is_active.is_(True),
+                   Task.id.in_(ids) if ids else True)
             .subquery()
         )
         picked = db.execute(
@@ -157,7 +166,10 @@ def start(db: Session, r: Redis, user_id: int) -> tuple[ExamSession, bool]:
                     number_title=title,
                     points=2 if code in TWO_POINT_NUMBERS else 1,
                 ))
+        if ids and (len(answers) != 27 or len(picked) != len(ids)):
+            raise VariantUnavailable
         session = ExamSession(
+            variant_title=variant,
             user_id=user_id,
             started_at=now,
             deadline_at=now + duration,
@@ -317,6 +329,7 @@ def to_view(session: ExamSession) -> dict:
 
     return {
         "id": session.id,
+        "variant_title": session.variant_title,
         "started_at": utc(session.started_at),
         "deadline_at": utc(session.deadline_at),
         "finished_at": utc(session.finished_at),
