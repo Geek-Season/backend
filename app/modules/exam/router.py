@@ -4,7 +4,7 @@ POST /exam/start                      — начать (или продолжи�
 GET  /exam/current                    — идущий пробник (null, если нет)
 GET  /exam/history                    — завершённые пробники
 GET  /exam/{id}                       — пробник; ответы и разбор — после завершения
-PUT  /exam/{id}/answers/{позиция}     — сохранить ответ (автосохранение)
+PUT  /exam/{id}/answers/{позиция}     — сохранить ответ
 POST /exam/{id}/finish                — завершить и получить результат
 """
 
@@ -19,7 +19,8 @@ from app.core.db import get_db
 from app.core.redis import get_redis
 from app.modules.auth.deps import get_current_user
 from app.modules.auth.models import User
-from app.modules.exam import service
+from app.modules.exam import service, variants
+from app.core.config import settings
 from app.modules.exam.models import ExamSession
 from app.modules.pts.schemas import RankRead
 from app.modules.tasks.answers import MAX_ANSWER_LENGTH
@@ -53,6 +54,7 @@ class ExamItem(BaseModel):
 
 class ExamView(BaseModel):
     id: int
+    variant_title: str | None
     started_at: datetime
     deadline_at: datetime
     finished_at: datetime | None
@@ -75,6 +77,7 @@ class ExamView(BaseModel):
 
 class ExamHistoryItem(BaseModel):
     id: int
+    variant_title: str | None
     started_at: datetime
     finished_at: datetime
     primary_score: int
@@ -101,16 +104,30 @@ def _own_or_404(session_id: int, db: Session, r: Redis, user: User) -> ExamSessi
 
 # ---------- Адреса ----------
 
+class ExamCatalog(BaseModel):
+    duration_minutes: int
+    variants: list[str]
+
+
+@router.get("/variants", response_model=ExamCatalog)
+def list_variants(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Только полные варианты из одного источника, без идентификаторов заданий."""
+    return ExamCatalog(duration_minutes=settings.exam_duration_minutes, variants=list(variants.catalog(db)))
+
+
 @router.post("/start", response_model=ExamView)
 def start_exam(
     response: Response,
+    variant: str | None = None,
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     r: Redis = Depends(get_redis),
 ):
     """201 — создан новый пробник; 200 — уже идёт, возвращаем его же."""
     try:
-        session, created = service.start(db, r, user.id)
+        session, created = service.start(db, r, user.id, variant)
+    except service.VariantUnavailable:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Готовый вариант недоступен") from None
     except service.NoTasks:
         raise HTTPException(status.HTTP_409_CONFLICT, "В банке нет задач для пробника") from None
     except service.AlreadyStarting:
@@ -135,6 +152,7 @@ def exam_history(user: User = Depends(get_current_user), db: Session = Depends(g
     return [
         {
             "id": s.id,
+            "variant_title": s.variant_title,
             "started_at": s.started_at,
             "finished_at": s.finished_at,
             "primary_score": s.primary_score,
