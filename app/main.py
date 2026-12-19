@@ -11,6 +11,7 @@ from app.modules.exam.router import router as exam_router
 from app.modules.homework.router import admin_router as homework_admin_router
 from app.modules.homework.router import router as homework_router
 from app.modules.notifications.router import router as notifications_router
+from app.modules.analytics.router import router as analytics_router
 from app.modules.progress.router import router as progress_router
 from app.modules.pts.router import router as pts_router
 from app.modules.rating.router import router as rating_router
@@ -42,6 +43,7 @@ app.include_router(numbers_router)
 app.include_router(tasks_router)
 app.include_router(files_router)
 app.include_router(progress_router)
+app.include_router(analytics_router)
 app.include_router(pts_router)
 app.include_router(exam_router)
 app.include_router(homework_router)
