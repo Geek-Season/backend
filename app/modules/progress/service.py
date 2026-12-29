@@ -25,6 +25,15 @@ WEAK_MIN_ATTEMPTS = 3      # с какого числа ответов суди�
 WEAK_ACCURACY = 0.6        # ниже этой точности номер считается слабым
 
 
+def last_correct_attempts(db: Session, user_id: int, task_ids: set[int]) -> dict[int, datetime]:
+    """Последнее верное решение каждой задачи, в том числе в другом пробнике."""
+    return dict(db.execute(
+        select(Attempt.task_id, func.max(Attempt.created_at))
+        .where(Attempt.user_id == user_id, Attempt.task_id.in_(task_ids), Attempt.is_correct)
+        .group_by(Attempt.task_id)
+    ).all())
+
+
 def record_attempt(
     db: Session, user_id: int, task_id: int, answer: str, is_correct: bool, commit: bool = True
 ) -> bool:
