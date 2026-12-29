@@ -272,10 +272,38 @@ def history(db: Session, user_id: int) -> list[ExamSession]:
     return list(db.scalars(
         select(ExamSession)
         .where(ExamSession.user_id == user_id, ExamSession.finished_at.is_not(None))
-        .options(selectinload(ExamSession.answers))
+        .options(
+            selectinload(ExamSession.answers).joinedload(ExamAnswer.part).load_only(TaskPart.number),
+            selectinload(ExamSession.answers).joinedload(ExamAnswer.task).load_only(Task.is_archived)
+            .joinedload(Task.exam_number).load_only(ExamNumber.code, ExamNumber.is_active),
+        )
         .order_by(ExamSession.started_at.desc())
         .limit(20)
     ))
+
+
+def review_by_exam(db: Session, sessions: list[ExamSession]) -> dict[int, list[dict]]:
+    """Ошибки и пропуски одного ученика. Общая карточка 19–21 закрывает все её позиции."""
+    result = {s.id: [] for s in sessions}
+    pending = {a.task_id for s in sessions for a in s.answers if not a.is_correct}
+    if not pending:
+        return result
+
+    solved = progress.last_correct_attempts(db, sessions[0].user_id, pending)
+    for session in sessions:
+        for answer in session.answers:
+            if answer.is_correct:
+                continue
+            last = solved.get(answer.task_id)
+            result[session.id].append({
+                "position": answer.position,
+                "task_id": answer.task_id,
+                "code": answer.exam_code,
+                "skipped": not answer.answer,
+                "solved": last is not None and last > session.finished_at,
+                "available": not answer.task.is_archived and answer.task.exam_number.is_active,
+            })
+    return result
 
 
 def test_score_fields(session: ExamSession) -> dict:
@@ -340,6 +368,7 @@ def to_view(session: ExamSession) -> dict:
         **test_score_fields(session),
         "answered": sum(1 for a in session.answers if a.answer),
         "items": items,
+        "review": review_by_exam(object_session(session), [session])[session.id] if finished else [],
         **_pts_fields(session),
     }
 

@@ -52,7 +52,17 @@ class ExamItem(BaseModel):
     explanation: str | None = None
 
 
+class ReviewItem(BaseModel):
+    position: int
+    task_id: int
+    code: str
+    skipped: bool
+    solved: bool = Field(description="Задача решена верно после завершения этого пробника")
+    available: bool = Field(description="Задача и номер доступны для повторения")
+
+
 class ExamView(BaseModel):
+    review: list[ReviewItem] = Field(description="Ошибки и пропуски, до завершения список пуст")
     id: int
     variant_title: str | None
     started_at: datetime
@@ -85,6 +95,7 @@ class ExamHistoryItem(BaseModel):
     test_score: int
     test_score_approximate: bool
     tasks_count: int
+    review: list[ReviewItem]
 
 
 class ExamAnswerIn(BaseModel):
@@ -149,8 +160,11 @@ def current_exam(
 
 @router.get("/history", response_model=list[ExamHistoryItem])
 def exam_history(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    sessions = service.history(db, user.id)
+    review = service.review_by_exam(db, sessions)
     return [
         {
+            "review": review[s.id],
             "id": s.id,
             "variant_title": s.variant_title,
             "started_at": s.started_at,
@@ -161,7 +175,7 @@ def exam_history(user: User = Depends(get_current_user), db: Session = Depends(g
             "test_score_approximate": service.test_score_fields(s)["test_score_approximate"],
             "tasks_count": len(s.answers),
         }
-        for s in service.history(db, user.id)
+        for s in sessions
     ]
 
 
